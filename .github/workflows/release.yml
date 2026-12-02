@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing v* tag whose commit is on main (e.g. v0.1.0)."
+        description: "Existing v* tag whose commit is on main (e.g. v0.1.0 or v0.2.0-rc.1)."
         required: true
         type: string
 
@@ -26,6 +26,7 @@ jobs:
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
       sha: ${{ steps.resolve.outputs.sha }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
     steps:
       - name: Resolve and validate tag on main
         id: resolve
@@ -40,13 +41,21 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           fi
 
+          # SemVer vMAJOR.MINOR.PATCH with optional prerelease (no build metadata)
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Tag '$TAG' is not a valid semver-style v* tag (expected vMAJOR.MINOR.PATCH)."
+            echo "::error::Tag '$TAG' is not a valid semver-style v* tag (expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease)."
             exit 1
           fi
 
+          # Classify prerelease vs stable
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            PRERELEASE=false
+          else
+            PRERELEASE=true
+          fi
+
           # Resolve tag object SHA (handles lightweight and annotated tags)
-          REF_JSON=$(gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" || true)
+          REF_JSON=$(gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" 2>/dev/null || true)
           if [ -z "$REF_JSON" ] || [ "$REF_JSON" = "null" ]; then
             echo "::error::Tag '$TAG' does not exist on the repository."
             exit 1
@@ -70,7 +79,8 @@ jobs:
 
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "Validated release tag ${TAG} -> ${COMMIT_SHA} (on main)"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Validated release tag ${TAG} -> ${COMMIT_SHA} (on main, prerelease=${PRERELEASE})"
 
   build:
     name: Build release binaries
@@ -115,7 +125,6 @@ jobs:
     name: Publish GitHub Release
     needs: [validate, build]
     runs-on: ubuntu-latest
-    # Elevated only for this job
     permissions:
       contents: write
     steps:
@@ -125,18 +134,78 @@ jobs:
           name: bekratos-binaries-${{ needs.validate.outputs.tag }}
           path: release
 
+      - name: Re-resolve tag and bind to validated commit
+        id: bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.validate.outputs.sha }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          REF_JSON=$(gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" 2>/dev/null || true)
+          if [ -z "$REF_JSON" ] || [ "$REF_JSON" = "null" ]; then
+            echo "::error::Tag '${TAG}' no longer resolves. Aborting publish."
+            exit 1
+          fi
+          OBJECT_TYPE=$(echo "$REF_JSON" | jq -r '.object.type')
+          OBJECT_SHA=$(echo "$REF_JSON" | jq -r '.object.sha')
+          if [ "$OBJECT_TYPE" = "tag" ]; then
+            CURRENT_SHA=$(gh api "repos/${{ github.repository }}/git/tags/${OBJECT_SHA}" --jq '.object.sha')
+          else
+            CURRENT_SHA="$OBJECT_SHA"
+          fi
+          if [ "$CURRENT_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Tag '${TAG}' now points at ${CURRENT_SHA}, but artifacts were built from ${EXPECTED_SHA}. Aborting."
+            exit 1
+          fi
+          echo "bound_sha=${CURRENT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Tag ${TAG} still points at validated commit ${CURRENT_SHA}"
+
+      - name: Fail closed if release already exists (including drafts)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Releases API returns 200 for published or draft releases tagged with TAG.
+          # Distinguish 404 (absent) from auth/rate-limit/other errors; fail closed otherwise.
+          set +e
+          BODY=$(gh api "repos/${{ github.repository }}/releases/tags/${TAG}" 2> /tmp/gh_err.txt)
+          RC=$?
+          set -e
+          if [ $RC -eq 0 ]; then
+            DRAFT=$(echo "$BODY" | jq -r '.draft')
+            if [ "$DRAFT" = "true" ]; then
+              echo "::error::A draft release for tag ${TAG} already exists. Delete or publish the draft manually before re-running."
+            else
+              echo "::error::A published release for tag ${TAG} already exists. Refusing to overwrite."
+            fi
+            exit 1
+          fi
+          ERR=$(cat /tmp/gh_err.txt || true)
+          if echo "$ERR" | grep -qiE '404|Not Found'; then
+            echo "No existing release for ${TAG}; proceeding."
+          else
+            echo "::error::Unexpected error checking for existing release. Failing closed."
+            echo "$ERR"
+            exit 1
+          fi
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
         run: |
           set -euo pipefail
-          TAG="${{ needs.validate.outputs.tag }}"
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "::error::Release for tag $TAG already exists."
-            exit 1
+          EXTRA_ARGS=()
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRA_ARGS+=(--prerelease)
+            EXTRA_ARGS+=(--latest=false)
           fi
           gh release create "$TAG" release/* \
             --repo "${{ github.repository }}" \
             --title "$TAG" \
             --generate-notes \
-            --verify-tag
+            --verify-tag \
+            "${EXTRA_ARGS[@]}"
