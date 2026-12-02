@@ -167,29 +167,30 @@ jobs:
           TAG: ${{ needs.validate.outputs.tag }}
         run: |
           set -euo pipefail
-          # Releases API returns 200 for published or draft releases tagged with TAG.
-          # Distinguish 404 (absent) from auth/rate-limit/other errors; fail closed otherwise.
+          # releases/tags/{tag} does not reliably return drafts.
+          # List releases (includes drafts for tokens with write access) and match exact tag_name.
           set +e
-          BODY=$(gh api "repos/${{ github.repository }}/releases/tags/${TAG}" 2> /tmp/gh_err.txt)
+          BODY=$(gh api --paginate "repos/${{ github.repository }}/releases" 2> /tmp/gh_err.txt)
           RC=$?
           set -e
-          if [ $RC -eq 0 ]; then
-            DRAFT=$(echo "$BODY" | jq -r '.draft')
-            if [ "$DRAFT" = "true" ]; then
-              echo "::error::A draft release for tag ${TAG} already exists. Delete or publish the draft manually before re-running."
-            else
-              echo "::error::A published release for tag ${TAG} already exists. Refusing to overwrite."
-            fi
+          if [ $RC -ne 0 ]; then
+            echo "::error::Failed to list releases while checking for existing tag ${TAG}. Failing closed."
+            cat /tmp/gh_err.txt || true
             exit 1
           fi
-          ERR=$(cat /tmp/gh_err.txt || true)
-          if echo "$ERR" | grep -qiE '404|Not Found'; then
-            echo "No existing release for ${TAG}; proceeding."
+          MATCH=$(echo "$BODY" | jq -c --arg tag "$TAG" '[.[] | select(.tag_name == $tag)]')
+          COUNT=$(echo "$MATCH" | jq 'length')
+          if [ "$COUNT" -eq 0 ]; then
+            echo "No existing release (draft or published) for ${TAG}; proceeding."
+            exit 0
+          fi
+          DRAFT=$(echo "$MATCH" | jq -r '.[0].draft')
+          if [ "$DRAFT" = "true" ]; then
+            echo "::error::A draft release for tag ${TAG} already exists. Delete or publish the draft manually before re-running."
           else
-            echo "::error::Unexpected error checking for existing release. Failing closed."
-            echo "$ERR"
-            exit 1
+            echo "::error::A published release for tag ${TAG} already exists. Refusing to overwrite."
           fi
+          exit 1
 
       - name: Publish GitHub Release
         env:
