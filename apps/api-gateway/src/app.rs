@@ -4,26 +4,14 @@ use crate::{
     config::Config,
     health::AppState,
     middleware::{
-        access_log::access_log_middleware,
-        request_id::request_id_middleware,
+        access_log::access_log_middleware, request_id::request_id_middleware,
         trusted_proxy::trusted_proxy_middleware,
     },
     routes,
 };
-use axum::{
-    extract::ConnectInfo,
-    middleware::{from_fn, from_fn_with_state},
-    Router,
-};
-use std::{
-    net::SocketAddr,
-    sync::Arc,
-    time::Duration,
-};
-use tower_http::{
-    limit::RequestBodyLimitLayer,
-    timeout::TimeoutLayer,
-};
+use axum::{Router, extract::ConnectInfo, middleware::from_fn};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tower_http::{limit::RequestBodyLimitLayer, timeout::TimeoutLayer};
 
 /// Build the full Axum application with middleware and limits.
 pub fn build_app(config: Config) -> anyhow::Result<(Router, AppState)> {
