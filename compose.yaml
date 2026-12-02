@@ -1,0 +1,56 @@
+# Local multi-instance demonstration of Edge → Gateway → upstreams.
+# Usage:
+#   docker compose up --build --scale gateway=2
+# Then:
+#   curl -sS http://localhost:8080/healthz
+#   curl -sS http://localhost:8080/control/healthz
+#   curl -sS http://localhost:8080/v1/healthz
+
+services:
+  control-plane:
+    image: rust:1.83-bookworm
+    working_dir: /src
+    volumes:
+      - .:/src
+    command: ["cargo", "run", "-p", "bekratos-control-plane", "--quiet"]
+    environment:
+      CONTROL_PLANE_ADDR: "0.0.0.0:8080"
+      RUST_LOG: info
+    # Not published; only reachable inside the Compose network.
+
+  runtime:
+    image: rust:1.83-bookworm
+    working_dir: /src
+    volumes:
+      - .:/src
+    command: ["cargo", "run", "-p", "bekratos-runtime", "--quiet"]
+    environment:
+      RUNTIME_ADDR: "0.0.0.0:8081"
+      RUST_LOG: info
+
+  gateway:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile.gateway
+    environment:
+      GATEWAY_DEVELOPMENT: "1"
+      GATEWAY_LISTEN_ADDR: "0.0.0.0:8082"
+      CONTROL_PLANE_UPSTREAM: "http://control-plane:8080"
+      RUNTIME_UPSTREAM: "http://runtime:8081"
+      GATEWAY_TRUSTED_PROXIES: "172.16.0.0/12,10.0.0.0/8,192.168.0.0/16"
+      RUST_LOG: info,bekratos_api_gateway=debug
+    depends_on:
+      - control-plane
+      - runtime
+    # Scale with: --scale gateway=2
+    # Ports are not published; only the edge exposes traffic.
+
+  edge:
+    image: nginx:1.27-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./deploy/edge/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./deploy/edge/conf.d:/etc/nginx/conf.d:ro
+    depends_on:
+      - gateway
