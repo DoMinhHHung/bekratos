@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "apps/api-gateway",
   "apps/control-plane",
   "apps/runtime",
   "apps/worker",
@@ -20,3 +21,13 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 platform-core = { path = "crates/platform-core" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+bytes = "1"
+http = "1"
+ipnet = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "http2"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["limit", "timeout", "trace"] }
+futures-util = "0.3"
