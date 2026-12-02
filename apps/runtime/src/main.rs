@@ -1,4 +1,4 @@
-use axum::{routing::get, Router};
+use axum::{Router, routing::get};
 use std::{env, net::SocketAddr};
 use tracing_subscriber::EnvFilter;
 
