@@ -1,5 +1,5 @@
 [advisories]
-# Treat unmaintained and yanked dependencies as audit findings; CI runs cargo-audit separately.
+# cargo-deny advisory checks; CI also runs cargo-audit against the locked graph.
 ignore = []
 
 [licenses]
@@ -13,6 +13,8 @@ allow = [
   "CC0-1.0",
 ]
 confidence-threshold = 0.8
+# Workspace path crates are unpublished by design; do not treat them as policy violations.
+private = { ignore = true }
 
 [bans]
 multiple-versions = "warn"
