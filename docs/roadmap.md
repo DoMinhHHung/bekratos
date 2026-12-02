@@ -4,8 +4,9 @@
 - [x] Rust workspace/service skeleton (initial bootstrap)
 - [x] Architecture Blueprint, Technical Specification and ADR baseline
 - [x] CI, dependency audit workflow and release artifact automation
+- [x] Committed reproducible Cargo.lock
 - [ ] Product Owner approves ADRs
-- [ ] Add SQLx/migration baseline and committed lockfile
+- [ ] Add SQLx/migration baseline
 
 ## M1 — Control Plane
 Organization, membership, project, environment, module catalog, draft revision and dependency validation.
