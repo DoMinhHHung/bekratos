@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+  "apps/control-plane",
+  "apps/runtime",
+  "apps/worker",
+  "crates/platform-core",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/DoMinhHHung/bekratos"
+
+[workspace.dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+platform-core = { path = "crates/platform-core" }
