@@ -33,6 +33,12 @@ jobs:
       - name: Audit dependencies (locked graph)
         run: cargo audit
 
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
+      - name: Enforce dependency policy (licenses, bans, sources)
+        run: cargo deny check
+
       - name: Ensure lockfile is unchanged
         run: |
           if ! git diff --exit-code -- Cargo.lock; then
