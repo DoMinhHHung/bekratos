@@ -86,18 +86,12 @@ impl Config {
             }
         }
 
-        let connect_timeout = parse_duration_secs(
-            "GATEWAY_CONNECT_TIMEOUT_SECS",
-            Duration::from_secs(3),
-        )?;
-        let request_timeout = parse_duration_secs(
-            "GATEWAY_REQUEST_TIMEOUT_SECS",
-            Duration::from_secs(30),
-        )?;
-        let readiness_timeout = parse_duration_secs(
-            "GATEWAY_READINESS_TIMEOUT_SECS",
-            Duration::from_secs(2),
-        )?;
+        let connect_timeout =
+            parse_duration_secs("GATEWAY_CONNECT_TIMEOUT_SECS", Duration::from_secs(3))?;
+        let request_timeout =
+            parse_duration_secs("GATEWAY_REQUEST_TIMEOUT_SECS", Duration::from_secs(30))?;
+        let readiness_timeout =
+            parse_duration_secs("GATEWAY_READINESS_TIMEOUT_SECS", Duration::from_secs(2))?;
 
         let max_body_size = parse_usize(
             "GATEWAY_MAX_BODY_SIZE",
@@ -135,16 +129,13 @@ impl Config {
 }
 
 fn env_truthy(key: &str) -> bool {
-    matches(
+    matches!(
         env::var(key).as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES"),
     )
 }
 
-fn parse_socket_addr(
-    key: &'static str,
-    default: Option<&str>,
-) -> Result<SocketAddr, ConfigError> {
+fn parse_socket_addr(key: &'static str, default: Option<&str>) -> Result<SocketAddr, ConfigError> {
     match env::var(key) {
         Ok(v) => v.parse().map_err(|e| ConfigError::Invalid {
             key,
