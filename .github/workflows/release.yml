@@ -165,12 +165,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.validate.outputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # releases/tags/{tag} does not reliably return drafts.
-          # List releases (includes drafts for tokens with write access) and match exact tag_name.
+          # Filter each page with --jq so multi-page results are not concatenated incorrectly.
+          # Includes drafts for tokens with write access. Match exact tag_name.
           set +e
-          BODY=$(gh api --paginate "repos/${{ github.repository }}/releases" 2> /tmp/gh_err.txt)
+          OUT=$(gh api --paginate "repos/${REPO}/releases" \
+            --jq ".[] | select(.tag_name==\"${TAG}\") | .draft" 2> /tmp/gh_err.txt)
           RC=$?
           set -e
           if [ $RC -ne 0 ]; then
@@ -178,14 +180,12 @@ jobs:
             cat /tmp/gh_err.txt || true
             exit 1
           fi
-          MATCH=$(echo "$BODY" | jq -c --arg tag "$TAG" '[.[] | select(.tag_name == $tag)]')
-          COUNT=$(echo "$MATCH" | jq 'length')
-          if [ "$COUNT" -eq 0 ]; then
+          if [ -z "${OUT}" ]; then
             echo "No existing release (draft or published) for ${TAG}; proceeding."
             exit 0
           fi
-          DRAFT=$(echo "$MATCH" | jq -r '.[0].draft')
-          if [ "$DRAFT" = "true" ]; then
+          # OUT may be one or more lines of true/false when matches exist
+          if echo "${OUT}" | grep -qx true; then
             echo "::error::A draft release for tag ${TAG} already exists. Delete or publish the draft manually before re-running."
           else
             echo "::error::A published release for tag ${TAG} already exists. Refusing to overwrite."
