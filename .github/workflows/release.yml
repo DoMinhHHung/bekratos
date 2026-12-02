@@ -1,0 +1,212 @@
+name: Release Artifacts
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing v* tag whose commit is on main (e.g. v0.1.0 or v0.2.0-rc.1)."
+        required: true
+        type: string
+
+# Default least privilege; publish job elevates contents:write only.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate release ref
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+    steps:
+      - name: Resolve and validate tag on main
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+
+          # SemVer vMAJOR.MINOR.PATCH with optional prerelease (no build metadata)
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a valid semver-style v* tag (expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-prerelease)."
+            exit 1
+          fi
+
+          # Classify prerelease vs stable
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            PRERELEASE=false
+          else
+            PRERELEASE=true
+          fi
+
+          # Resolve tag object SHA (handles lightweight and annotated tags)
+          REF_JSON=$(gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" 2>/dev/null || true)
+          if [ -z "$REF_JSON" ] || [ "$REF_JSON" = "null" ]; then
+            echo "::error::Tag '$TAG' does not exist on the repository."
+            exit 1
+          fi
+
+          OBJECT_TYPE=$(echo "$REF_JSON" | jq -r '.object.type')
+          OBJECT_SHA=$(echo "$REF_JSON" | jq -r '.object.sha')
+          if [ "$OBJECT_TYPE" = "tag" ]; then
+            # Annotated tag: peel to commit
+            COMMIT_SHA=$(gh api "repos/${{ github.repository }}/git/tags/${OBJECT_SHA}" --jq '.object.sha')
+          else
+            COMMIT_SHA="$OBJECT_SHA"
+          fi
+
+          # Ensure the commit is an ancestor of main (tag was cut from main)
+          COMPARE=$(gh api "repos/${{ github.repository }}/compare/main...${COMMIT_SHA}" --jq '.status')
+          if [ "$COMPARE" != "identical" ] && [ "$COMPARE" != "behind" ]; then
+            echo "::error::Tag '$TAG' (commit ${COMMIT_SHA}) is not reachable from main (compare status: ${COMPARE})."
+            exit 1
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "sha=${COMMIT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Validated release tag ${TAG} -> ${COMMIT_SHA} (on main, prerelease=${PRERELEASE})"
+
+  build:
+    name: Build release binaries
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@6d653acede28d24f02e3cd41383119e8b1b35921
+        with:
+          toolchain: stable
+
+      - name: Verify committed Cargo.lock
+        run: test -f Cargo.lock
+
+      - name: Build release binaries (locked)
+        run: |
+          set -euo pipefail
+          cargo build --workspace --release --locked
+          mkdir -p release
+          cp target/release/bekratos-control-plane release/
+          cp target/release/bekratos-runtime release/
+          cp target/release/bekratos-worker release/
+          cd release
+          sha256sum bekratos-control-plane bekratos-runtime bekratos-worker > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: bekratos-binaries-${{ needs.validate.outputs.tag }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@cc203385981b70ca67e1cc392babf9cc229d5806 # v4.1.9
+        with:
+          name: bekratos-binaries-${{ needs.validate.outputs.tag }}
+          path: release
+
+      - name: Re-resolve tag and bind to validated commit
+        id: bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.validate.outputs.sha }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          REF_JSON=$(gh api "repos/${{ github.repository }}/git/ref/tags/${TAG}" 2>/dev/null || true)
+          if [ -z "$REF_JSON" ] || [ "$REF_JSON" = "null" ]; then
+            echo "::error::Tag '${TAG}' no longer resolves. Aborting publish."
+            exit 1
+          fi
+          OBJECT_TYPE=$(echo "$REF_JSON" | jq -r '.object.type')
+          OBJECT_SHA=$(echo "$REF_JSON" | jq -r '.object.sha')
+          if [ "$OBJECT_TYPE" = "tag" ]; then
+            CURRENT_SHA=$(gh api "repos/${{ github.repository }}/git/tags/${OBJECT_SHA}" --jq '.object.sha')
+          else
+            CURRENT_SHA="$OBJECT_SHA"
+          fi
+          if [ "$CURRENT_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Tag '${TAG}' now points at ${CURRENT_SHA}, but artifacts were built from ${EXPECTED_SHA}. Aborting."
+            exit 1
+          fi
+          echo "bound_sha=${CURRENT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Tag ${TAG} still points at validated commit ${CURRENT_SHA}"
+
+      - name: Fail closed if release already exists (including drafts)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Filter each page with --jq so multi-page results are not concatenated incorrectly.
+          # Includes drafts for tokens with write access. Match exact tag_name.
+          set +e
+          OUT=$(gh api --paginate "repos/${REPO}/releases" \
+            --jq ".[] | select(.tag_name==\"${TAG}\") | .draft" 2> /tmp/gh_err.txt)
+          RC=$?
+          set -e
+          if [ $RC -ne 0 ]; then
+            echo "::error::Failed to list releases while checking for existing tag ${TAG}. Failing closed."
+            cat /tmp/gh_err.txt || true
+            exit 1
+          fi
+          if [ -z "${OUT}" ]; then
+            echo "No existing release (draft or published) for ${TAG}; proceeding."
+            exit 0
+          fi
+          # OUT may be one or more lines of true/false when matches exist
+          if echo "${OUT}" | grep -qx true; then
+            echo "::error::A draft release for tag ${TAG} already exists. Delete or publish the draft manually before re-running."
+          else
+            echo "::error::A published release for tag ${TAG} already exists. Refusing to overwrite."
+          fi
+          exit 1
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "$PRERELEASE" = "true" ]; then
+            EXTRA_ARGS+=(--prerelease)
+            EXTRA_ARGS+=(--latest=false)
+          fi
+          gh release create "$TAG" release/* \
+            --repo "${{ github.repository }}" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag \
+            "${EXTRA_ARGS[@]}"
