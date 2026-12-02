@@ -5,10 +5,12 @@
 #   curl -sS http://localhost:8080/healthz
 #   curl -sS http://localhost:8080/control/healthz
 #   curl -sS http://localhost:8080/v1/healthz
+#
+# Rust 1.85+ is required (workspace edition 2024).
 
 services:
   control-plane:
-    image: rust:1.83-bookworm
+    image: rust:1.85-bookworm
     working_dir: /src
     volumes:
       - .:/src
@@ -19,7 +21,7 @@ services:
     # Not published; only reachable inside the Compose network.
 
   runtime:
-    image: rust:1.83-bookworm
+    image: rust:1.85-bookworm
     working_dir: /src
     volumes:
       - .:/src

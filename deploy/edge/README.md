@@ -5,30 +5,49 @@ This directory contains the production-minded Nginx configuration that sits in f
 ## Responsibilities
 
 - Terminate public TLS (operator-supplied certificates).
-- Connection-level load balancing to Gateway instances (`least_conn`).
-- Passive failure detection (`max_fails` / `fail_timeout`).
+- Connection-level load balancing to Gateway instances.
+- Passive failure detection (connection errors / timeouts).
 - Correct `X-Forwarded-*` and `X-Request-Id` propagation.
 - Request body size limit and proxy timeouts.
 
-## Local development
+## Multi-instance behaviour
 
-See the root `compose.yaml` for a multi-instance demonstration:
+The config uses **variable `proxy_pass`** with Docker embedded DNS (`resolver 127.0.0.11` in `nginx.conf`). Each request re-resolves the service name `gateway`, so:
 
 ```bash
 docker compose up --build --scale gateway=2
 ```
 
-Traffic enters on port 8080 (HTTP). Nginx resolves the `gateway` service via Docker DNS; scaling does not require editing the config.
+distributes traffic across both Gateway containers without hard-coded IPs. After a container is recreated, DNS refresh picks up the new address within the resolver `valid=` window (10s).
+
+**How to verify distribution locally**
+
+1. Scale to two gateways and send repeated requests while logging Gateway instance identity (e.g. hostname in access logs or a temporary response header).
+2. Stop one Gateway container (`docker compose stop <gateway_container>`) and confirm traffic continues via the remaining instance (passive failover; brief errors may occur until the connection fails).
+3. Start it again and confirm both receive traffic after DNS refresh.
+
+Open-source Nginx does **not** perform active health checks in this configuration. Only passive failure handling is used.
+
+## Local development
+
+```bash
+docker compose up --build --scale gateway=2
+curl -sS http://localhost:8080/healthz
+curl -sS http://localhost:8080/control/healthz
+curl -sS http://localhost:8080/v1/healthz
+```
 
 ## Production notes
 
 - Mount TLS certificates; do not commit private keys.
-- Set `GATEWAY_TRUSTED_PROXIES` on every Gateway instance to the CIDR(s) of the Nginx layer (or the mesh that fronts it).
+- Set `GATEWAY_TRUSTED_PROXIES` on every Gateway instance to the CIDR(s) of the Nginx layer.
 - Monitor Nginx upstream status and Gateway `/readyz`.
-- Active health checks require Nginx Plus or an external controller; this config uses only passive checks.
+- Active health checks require Nginx Plus or an external controller.
 
 ## Validation
 
 ```bash
-nginx -t -c /path/to/deploy/edge/nginx.conf
+nginx -t -c deploy/edge/nginx.conf
+# or inside the edge container:
+docker compose exec edge nginx -t
 ```
