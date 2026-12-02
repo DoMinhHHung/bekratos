@@ -17,5 +17,6 @@ ADRs describe the foundation decisions. Status is **Proposed** until the Product
 | 0011 | Separate platform and customer identity |
 | 0012 | API contract and project resolution |
 | 0013 | Durable jobs and transactional outbox |
+| 0014 | API Gateway and Edge load-balancer boundary |
 
 Use the template in `ADR-TEMPLATE.md`. Any change to an accepted decision requires a new ADR or an explicit superseding record.
