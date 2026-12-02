@@ -2,9 +2,15 @@
 
 ## Reporting
 
-Do not open public issues for exploitable vulnerabilities. Contact the repository owner privately through GitHub's security advisory/reporting feature.
+Do not open public issues for exploitable vulnerabilities.
 
-## Security invariants
+Preferred channel: GitHub private vulnerability reporting / security advisories, if enabled for this repository by the owner.
+
+If private vulnerability reporting is not yet enabled, contact the repository owner through their GitHub profile or an established private channel. Do not invent additional contact addresses.
+
+## Target security invariants
+
+These are the intended invariants for production readiness. They are not all enforced by the current foundation scaffolds:
 
 - Every request is bound to an authenticated project and environment.
 - Tenant context is derived server-side, never trusted from arbitrary client headers.
