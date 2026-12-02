@@ -19,6 +19,8 @@ private = { ignore = true }
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Path/workspace dependencies intentionally omit versions; do not treat them as registry wildcards.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
